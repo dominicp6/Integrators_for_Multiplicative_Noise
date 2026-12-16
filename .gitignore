@@ -1,1 +1,6 @@
-/simulation_results
+# generated outputs
+/results/
+/results_quick/
+/figures/
+__pycache__/
+.DS_Store

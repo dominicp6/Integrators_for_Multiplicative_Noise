@@ -33,40 +33,163 @@ Numerical integrators of Stochastic Differential Equations (SDEs) work well for 
 **Brownian dynamics** is one of the most important classes of SDE processes, with applications across the physical, biological, and data-driven sciences. 
 We develop a new, second-order integrator for the invariant measure for Brownian dynamics with multiplicative noise. The codebase includes implementations of other common integrators for comparison.
 
+## Repository layout
+
+```
+src/                         Julia package IntegratorsForMultiplicativeNoise
+  integrators.jl             EM, LMd, LM, PVD-2, RK4 splitting (1D, 2D, ND)
+  noise_integrators.jl       MT2 and W2Ito1 weak-order-2 noise integrators
+  potentials.jl, diffusion_tensors.jl, paper_problems.jl
+  invariant_measure.jl       exact reference values (bin probabilities, observables)
+  experiments.jl             experiment drivers shared by the scripts below
+experiments/                 one script per subsection of Section 5
+  section_5_1_one_dimension.jl   -> Figure 2
+  section_5_2_two_dimensions.jl  -> Figure 3
+  section_5_3_ring_potential.jl  -> Figure 4
+  section_5_4_stiff_quartic.jl   -> Figure 5 (placeholder, to be added)
+plotting/make_figures.py     draws Figures 2-5 from cached or fresh data
+data/paper/                  cached data behind the figures in the paper
+```
+
+Method names in the paper and in the code:
+
+| Paper | Code (1D / 2D / ND) |
+|---|---|
+| EM | `euler_maruyama1D` / `euler_maruyama2D` / `euler_maruyamaND` |
+| LMd | `lmd_1D` / `lmd_2D` / `lmd_ND` |
+| LMt | `leimkuhler_matthews1D` applied to the time-rescaled problem |
+| RK4[W2Ito1], RK4[MT2] | `rk4_1D` / `rk4_2D` / `rk4_ND` with `W2Ito1_*` or `MT2_*` |
+| PVD-2[W2Ito1], PVD-2[MT2] | `pvd2_1D` / `pvd2_2D` / `pvd2_ND` with `W2Ito1_*` or `MT2_*` |
+
+In the code the diffusion *factor* Σ is called `D`; the SDE is
+dX = [-ΣΣᵀ∇V + (σ²/2) div(ΣΣᵀ)] dt + σ Σ dW, with invariant density ∝ exp(-2V/σ²).
+
 ## Installation
 
-To install this project, follow these steps:
+Requirements: Julia ≥ 1.9 and, for the figures, Python 3 with numpy and matplotlib.
 
-1. Clone the repository.
+```bash
+git clone https://github.com/dominicp6/Integrators_for_Multiplicative_Noise
+cd Integrators_for_Multiplicative_Noise
+julia --project=. -e 'using Pkg; Pkg.instantiate()'   # Julia dependencies (ForwardDiff, QuadGK)
+pip install -r plotting/requirements.txt              # numpy, matplotlib
+```
 
-`git clone https://github.com/dominicp6/Transforms-For-Brownian-Dynamics`
+All commands below are run from the repository root.
 
-2. Navigate to the project directory.
+## Replicating the figures of Section 5
 
-3. Install the required Julia packages:
+There are two ways to replicate the figures:
 
-The code has only been tested with the version numbers provided. If you are experiencing package syntax errors, consider downgrading the packages to the specified versions:
+1. **From the cached data** (seconds): plot the data that were used for the paper.
+2. **From scratch**: re-run the simulations, then plot. At the paper's settings these are
+   cluster-scale computations; every script also has a `--quick` mode that runs in seconds,
+   which checks the whole pipeline (at much lower accuracy).
 
- - "QuadGK"     => v"2.8.2"
- - "Statistics" => v"1.9.0"
- - "JSON"       => v"0.21.4"
- - "HDF5"       => v"0.16.15"
- - "StatsBase"  => v"0.34.0"
- - "Plots"      => v"1.38.17"
- - "HCubature"  => v"1.5.1"
- - "FHist"      => v"0.10.2"
+### Option 1: from the cached data
 
-Done!
+```bash
+python plotting/make_figures.py                 # -> figures/paper/figure{2,3,4}_*.pdf/.png
+```
+
+| Figure | Section | Cached data |
+|---|---|---|
+| Figure 2 | 5.1 One dimension | `data/paper/fig2_1D/{quadratic,quartic,double_well}/` |
+| Figure 3 (C, D) | 5.2 Two dimensions | `data/paper/fig3_2D/{isotropic,anisotropic}/` |
+| Figure 4 | 5.3 Ring potential | `data/paper/fig4_ring/{d10,d100}/` |
+| Figure 5 | 5.4 Stiff quartic | not yet included |
+
+Panels (A, B) of Figure 3 (potential and diffusion field) are drawn analytically. Each CSV
+has columns `stepsize,mean,std[,max,min]` (error statistics over independent repeats/jobs).
+
+### Option 2: from scratch
+
+Each script writes summary CSVs into `results/` (or `results_quick/` with `--quick`), in the
+same layout as `data/paper/`. Afterwards plot with
+
+```bash
+python plotting/make_figures.py --source results          # -> figures/results/
+```
+
+Use `-t <n>` to give Julia `n` threads (parallelism is over independent repeats / trajectories).
+All runs are seeded and therefore reproducible for a given number of repeats/jobs.
+
+**Quick check of the whole pipeline (~1 minute in total, mostly compilation):**
+
+```bash
+julia --project=. -t 4 experiments/section_5_1_one_dimension.jl --quick
+julia --project=. -t 4 experiments/section_5_2_two_dimensions.jl --quick --jobs 1-2
+julia --project=. experiments/section_5_2_two_dimensions.jl --quick --summarise
+julia --project=. -t 4 experiments/section_5_3_ring_potential.jl --quick
+python plotting/make_figures.py --source results_quick
+```
+
+The quick figures are not expected to look like the paper's (short trajectories, few samples).
+
+#### Section 5.1 — Figure 2 (one dimension)
+
+```bash
+julia --project=. -t 12 experiments/section_5_1_one_dimension.jl \
+      [--potential quadratic,quartic,double_well] [--method EM,LMd,LMt,RK4_W2Ito1,PVD2_MT2,PVD2_W2Ito1]
+```
+
+Potentials V = x²/2, x⁴/4 with Σ = 3/2 + cos(x)/2, and V = x²/2 + sin(1+3x) with Σ = exp(V/4).
+For each method: 12 trajectories (one per thread) of length T = 5×10⁷, started from N(0,1);
+stepsizes 10⁻²·10^(0.1k) up to the largest stable stepsize shown in the paper; error (31) with
+30 bins on [-5, 5]. LMt is plotted against the effective stepsize h⟨dt/dτ⟩. Each
+(potential, method) pair needs many CPU-hours, so run the pairs as separate jobs.
+
+#### Section 5.2 — Figure 3 (quadruple well, finite-time ensembles)
+
+```bash
+# 12 independent jobs per (diffusion, method); each job = 10^5 trajectories per stepsize
+julia --project=. -t 12 experiments/section_5_2_two_dimensions.jl --jobs 1-12 \
+      [--diffusion isotropic,anisotropic] [--method EM,LMd,RK4_W2Ito1,PVD2_MT2,PVD2_W2Ito1]
+julia --project=. experiments/section_5_2_two_dimensions.jl --summarise
+```
+
+Σ₁ (Moro–Cardin, `isotropic`) and Σ₂ = I − xxᵀ/(2‖x‖²+1) (`anisotropic`); stepsizes
+10^range(−2, −0.1, length=20), T = 30. Each job draws starting points x₀ ~ N(0, I), runs
+each to time 30 (burn-in) and then 100 independent trajectories of length 30 from each
+burnt-in point; trajectories leaving [−12, 12]² are discarded. The plotted error is
+|pooled mean of ‖X_T‖² − E_ρ‖x‖²|, the band the standard error across jobs.
+Jobs are independent, so `--jobs` can be split over a SLURM array (see below).
+
+#### Section 5.3 — Figure 4 (ring potential, d = 10 and d = 100)
+
+```bash
+julia --project=. -t 12 experiments/section_5_3_ring_potential.jl [--dim 10,100] [--method EM,LMd,RK4_MT2,PVD2_MT2]
+```
+
+V = 25(1 − ‖x‖)², Σ = I − xxᵀ/(2‖x‖²), 12 repeats, T = 10⁶ (d = 10) and T = 10⁴ (d = 100),
+stepsizes 10^range(−1.8, −0.8, length=10), MT2 noise integrator.
+
+#### Section 5.4 — Figure 5 (stiff quartic potential)
+
+Not yet included. `experiments/section_5_4_stiff_quartic.jl` is a placeholder that documents
+the expected inputs/outputs; `make_figures.py` plots Figure 5 automatically once data exist in
+`<data>/fig5_stiff_quartic/`.
+
+### Running on a cluster
+
+The scripts take their work split from the command line, so a SLURM array is enough. Example
+for Section 5.2 (one array task per job id):
+
+```bash
+#!/bin/bash
+#SBATCH --array=1-12
+#SBATCH --cpus-per-task=12
+#SBATCH --time=24:00:00
+julia --project=. -t $SLURM_CPUS_PER_TASK experiments/section_5_2_two_dimensions.jl \
+      --diffusion anisotropic --method PVD2_MT2 --jobs $SLURM_ARRAY_TASK_ID
+```
+
+For Sections 5.1 and 5.3 submit one job per `--potential`/`--dim` and `--method`.
 
 ## Contributing
 
-We welcome contributions! If you'd like to contribute to this project, please follow these steps:
-
-1. Fork the repository.
-2. Create a new branch for your feature or bug fix.
-3. Make your changes and commit them.
-4. Push your changes to your fork.
-5. Submit a pull request to the main repository.
+We welcome contributions! Fork the repository, create a branch for your feature or bug fix,
+commit your changes and open a pull request.
 
 ### Brownian Dynamics
 Brownian dynamics is defined through an Ito stochastic differential equation (SDE), which in one dimension reads
@@ -119,5 +242,6 @@ $$
 $$
 
 **Proof Sketch:** Proving this theorem directly is exceptionally difficult due to the complexity of the integrator's error expansion. The proof relies on the modern algebraic framework of **exotic aromatic B-series**. This technique translates complex differential operators (which describe the error of the integrator) into simpler combinatorial objects (decorated trees). By showing that the error terms, represented as trees, cancel out when averaged over the invariant distribution, we prove the method's second-order accuracy without a brute-force calculation. The full details can be found in our accompanying paper.
+
 
 
