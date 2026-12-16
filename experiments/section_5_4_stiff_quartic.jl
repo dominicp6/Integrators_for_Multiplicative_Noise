@@ -1,32 +1,88 @@
 #=
-Section 5.4 (Figure 5): stiff quartic potential with approximate Gauss–Newton diffusion.
+Section 5.4 (Figure 5): stiff quartic potential with approximate Gauss–Newton diffusion (d = 6).
 
-*** PLACEHOLDER — to be filled in by a co-author. ***
+Usage (from the repository root):
 
-The experiment of Section 5.4 is not yet part of this repository. To integrate it
-with the rest of the replication pipeline, please follow the conventions of the
-other sections:
+    julia --project=. -t auto experiments/section_5_4_stiff_quartic.jl [options]
 
-  * Usage:  julia --project=. -t auto experiments/section_5_4_stiff_quartic.jl [--quick] [--out DIR]
-            (`--quick` should finish in seconds and is used as a smoke test.)
-  * Problem (paper, eq. (34)–(35)): d = 6, z = (x1, y1, x2, y2, x3, y3), ε = 0.5,
-    ω = (5, 15, 45), a = (0.6, 0.8, 1), σ = √2; blockwise Σ_j, (div D)_j and F_j as in the paper.
-    Note: the rest of the code base uses ρ ∝ exp(-2V/σ²) with the drift
-    -DDᵀ∇V + (σ²/2) div(DDᵀ); σ = √2 gives ρ ∝ exp(-V).
-  * Methods: EM and PVD-2[MT2], PVD-2[W2Ito1] (one modified-force evaluation per step).
-  * Protocol: trajectories initialised from the exact invariant distribution, values
-    averaged at T = 30 (post-processed values for PVD-2); stepsizes h = 0.2/2^k,
-    k = 0..5; 1e5 trajectories at the three largest stepsizes, 2e6 at the three smallest.
-  * Output (read by plotting/make_figures.py, which skips Figure 5 if absent):
-        <out>/fig5_stiff_quartic/V/<method>.csv          observable V   (exact mean 3)
-        <out>/fig5_stiff_quartic/omega1r1sq/<method>.csv observable 25 r1² (exact mean 1)
-    with header `stepsize,mean,std` where `mean` is the absolute error of the
-    ensemble mean and `std` its standard error; <method> ∈ EM, PVD2_MT2, PVD2_W2Ito1.
-  * Cached data used for the paper should go in data/paper/fig5_stiff_quartic/ (same layout).
+Options:
+    --method     EM,PVD2_MT2,PVD2_W2Ito1 | all   (default: all)
+    --stability  run the constant-diffusion stability check instead of the Figure 5 simulations
+    --out        output directory                (default: results, or results_quick with --quick)
+    --quick      smoke test (1000 trajectories per stepsize) — seconds, NOT paper accuracy
 
-Helpers available from the package: write_csv, write_summary_csv, parse_cli,
-MT2_ND (noise integrator), and the integrator implementations in src/integrators.jl.
+Problem: see src/stiff_quartic.jl. Paper settings: stepsizes h = 0.2/2^k, k = 0..5; 10^5 trajectories
+at the three largest and 2·10^6 at the three smallest stepsizes, each started from an exact draw of the
+invariant distribution and observed once, at T = 30 (post-processed for PVD-2).
+Stability check: EM with Σ = I, 128 trajectories to T = 30 per stepsize.
+
+Writes  <out>/fig5_stiff_quartic/V/<method>.csv           error in <V>       (exact value 3)
+        <out>/fig5_stiff_quartic/omega1r1sq/<method>.csv  error in <25 r1²>  (exact value 1)
+            (stepsize,mean,std = |ensemble mean - exact value| and the standard error of that mean)
+        <out>/fig5_stiff_quartic/raw/<method>.csv         signed means and standard errors, all observables
+        <out>/fig5_stiff_quartic/stability_constant_diffusion.csv   (with --stability)
 =#
+using IntegratorsForMultiplicativeNoise
 
-error("Section 5.4 (stiff quartic potential) is not implemented yet — see the comment at the top of " *
-      "experiments/section_5_4_stiff_quartic.jl.")
+const METHODS = ["EM", "PVD2_MT2", "PVD2_W2Ito1"]
+# The position of a stepsize in these lists determines the seeds: do not reorder.
+const PAPER = (stepsizes=[0.2, 0.1, 0.05, 0.025, 0.0125, 0.00625], T=30.0,
+               num_batches=[100, 100, 100, 2000, 2000, 2000])   # batches of 1000 trajectories
+const STABILITY = (stepsizes=[0.2, 0.1, 0.05, 0.025, 0.0125, 0.00625,
+                              1e-3, 5e-4, 2e-4, 1e-4, 5e-5, 2.5e-5], T=30.0, trajectories=128)
+
+function run_figure5(dir, methods, quick)
+    names = first.(STIFF_QUARTIC_OBSERVABLES)
+    exact = collect(last.(STIFF_QUARTIC_OBSERVABLES))
+    num_batches = quick ? ones(Int, 6) : PAPER.num_batches
+    for mname in methods
+        @info "Section 5.4: $mname" T = PAPER.T trajectories = 1000 * num_batches Threads.nthreads()
+        raw, errors = Vector{Float64}[], Vector{Float64}[]
+        t = @elapsed for (level, h) in enumerate(PAPER.stepsizes)
+            r = run_stiff_quartic(mname, level, h; T=PAPER.T, num_batches=num_batches[level])
+            push!(raw, [h; r.trajectories; r.failed; vec(permutedims([r.mean r.se]))])
+            # A mean over the surviving trajectories only would be biased, so do not plot it.
+            if r.failed > 0
+                @warn "h = $h: $(r.failed) of $(r.trajectories) trajectories blew up; stepsize omitted"
+                continue
+            end
+            push!(errors, [h; vec(permutedims([abs.(r.mean .- exact) r.se]))])
+        end
+        header = "stepsize,trajectories,failed," * join(("$(n)_mean,$(n)_se" for n in names), ",")
+        write_csv(joinpath(dir, "raw", "$mname.csv"), header, permutedims(reduce(hcat, raw)))
+        isempty(errors) && continue
+        E = permutedims(reduce(hcat, errors))
+        for obs in ("V", "omega1r1sq")
+            k = findfirst(==(obs), names)
+            write_csv(joinpath(dir, obs, "$mname.csv"), "stepsize,mean,std", E[:, [1, 2k, 2k + 1]])
+        end
+        @info "  done in $(round(t, digits=1)) s → $dir/{V,omega1r1sq,raw}/$mname.csv"
+    end
+end
+
+function run_stability(dir, quick)
+    levels = quick ? (1:8) : eachindex(STABILITY.stepsizes)
+    trajectories = quick ? 16 : STABILITY.trajectories
+    rows = zeros(length(levels), 3)
+    for level in levels
+        h = STABILITY.stepsizes[level]
+        survived = stiff_quartic_survival(level, h; T=STABILITY.T, trajectories=trajectories)
+        rows[level, :] = [h, survived, trajectories]
+        @info "Section 5.4, EM with Σ = I: h = $h, $survived/$trajectories trajectories reach T = $(STABILITY.T)"
+    end
+    write_csv(joinpath(dir, "stability_constant_diffusion.csv"), "stepsize,survived,trajectories", rows)
+end
+
+function main(args)
+    opts = parse_cli(args)
+    quick = haskey(opts, "quick")
+    out = get(opts, "out", quick ? "results_quick" : "results")
+    dir = joinpath(out, "fig5_stiff_quartic")
+    if haskey(opts, "stability")
+        run_stability(dir, quick)
+    else
+        run_figure5(dir, select_keys(get(opts, "method", "all"), METHODS), quick)
+    end
+end
+
+main(ARGS)

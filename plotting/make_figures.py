@@ -12,7 +12,7 @@ Every data directory has the layout written by the experiment scripts:
     fig2_1D/{quadratic,quartic,double_well}/<method>.csv
     fig3_2D/{isotropic,anisotropic}/<method>.csv
     fig4_ring/{d10,d100}/<method>.csv
-    fig5_stiff_quartic/{V,omega1r1sq}/<method>.csv        (Section 5.4, optional)
+    fig5_stiff_quartic/{V,omega1r1sq}/<method>.csv
 
 with columns `stepsize,mean,std[,max,min]`. Missing figures/methods are skipped.
 Styling, guide lines and shading follow the notebooks used to make the paper figures.
@@ -26,6 +26,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib.colors import PowerNorm  # noqa: E402
 from matplotlib.ticker import FixedLocator, NullFormatter  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -55,7 +56,7 @@ def load(path):
 
 
 def plot_errors(ax, directory, guides, band="std", x_ticks=None, ylim=None, legend=False):
-    """Error-vs-stepsize panel. guides = (log10 start, num points, gl1, gl2, l2 offset)."""
+    """Error-vs-stepsize panel. guides = (log10 start, num points, gl1, gl2, l2 offset) or None."""
     plotted = 0
     for method, (label, colour, marker) in METHODS.items():
         d = load(os.path.join(directory, method + ".csv"))
@@ -72,11 +73,12 @@ def plot_errors(ax, directory, guides, band="std", x_ticks=None, ylim=None, lege
         ax.text(0.5, 0.5, "no data", transform=ax.transAxes, ha="center")
         return False
 
-    start, num, gl1, gl2, l2_off = guides
-    h1 = np.logspace(start, start + 0.1 * (num - 1), 10)
-    h2 = np.logspace(start + 0.1 * l2_off, start + 0.1 * (l2_off + num - 1), 10)
-    ax.plot(h1, gl1 * h1, color="black", linestyle="--", alpha=0.5)
-    ax.plot(h2, gl2 * h2 ** 2, color="black", linestyle="--", alpha=0.5)
+    if guides is not None:
+        start, num, gl1, gl2, l2_off = guides
+        h1 = np.logspace(start, start + 0.1 * (num - 1), 10)
+        h2 = np.logspace(start + 0.1 * l2_off, start + 0.1 * (l2_off + num - 1), 10)
+        ax.plot(h1, gl1 * h1, color="black", linestyle="--", alpha=0.5)
+        ax.plot(h2, gl2 * h2 ** 2, color="black", linestyle="--", alpha=0.5)
 
     ax.set_xscale("log")
     ax.set_yscale("log")
@@ -198,15 +200,48 @@ def figure4(data, out):
 
 
 # --------------------------------------------------------------------------- Figure 5
+def plot_stiff_quartic_slice(fig, ax):
+    """V(x1, y1, 1, 0.8, 0, 0) with ±0.12 times the two columns of the block Σ_1."""
+    a, omega, eps = 0.6, 5.0, 0.5
+    X, Y = np.meshgrid(np.linspace(-2, 2, 601), np.linspace(-0.75, 3.25, 601))
+    V = 0.5 * (X ** 2 + omega ** 2 * (Y - a * X ** 2) ** 2) + eps * X + 0.5
+    contours = ax.contourf(X, Y, V, levels=np.linspace(0, np.sqrt(160), 33) ** 2, cmap="RdBu_r",
+                           norm=PowerNorm(0.5, vmin=0, vmax=160), alpha=0.65)
+    Xs, Ys = np.meshgrid(np.linspace(-1.8, 1.8, 9), np.linspace(-0.5, 3, 10))
+    # principal square root of D_1 = [1 c; c c²+ω⁻²]
+    c, w = 2 * a * Xs, 1 / omega
+    s = 0.12 / np.sqrt(1 + c ** 2 + w ** 2 + 2 * w)
+    columns = ((s * (1 + w), s * c), (s * c, s * (c ** 2 + w ** 2 + w)))
+    for (U, W), colour in zip(columns, ("blue", "red")):
+        for sign in (1, -1):
+            ax.quiver(Xs, Ys, sign * U, sign * W, color=colour, angles="xy", scale_units="xy", scale=1,
+                      width=0.004, headwidth=3.5, headlength=4.5)
+    ax.set(xlim=(-2, 2), ylim=(-0.75, 3.25), xticks=[-2, 0, 2], yticks=[0, 1, 2, 3])
+    ax.set_xlabel(r"$x_1$", fontsize=16)
+    ax.set_ylabel(r"$y_1$", fontsize=16)
+    ax.tick_params(axis="both", which="major", labelsize=12)
+    bar = fig.colorbar(contours, ax=ax, ticks=[0, 10, 40, 90, 160], pad=0.03)
+    bar.ax.set_title(r"$V$", fontsize=12)
+
+
 def figure5(data, out):
     base = os.path.join(data, "fig5_stiff_quartic")
     if not os.path.isdir(base):
-        return print("Figure 5 (Section 5.4): no data yet, skipped")
-    fig, axs = plt.subplots(1, 2, figsize=(10, 5))
-    for k, (sub, title) in enumerate((("V", r"$V$"), ("omega1r1sq", r"$25 r_1^2$"))):
-        plot_errors(axs[k], os.path.join(base, sub), (np.log10(0.00625), 10, 0, 1, 0), legend=(k == 1))
-        axs[k].set_title(title, fontsize=18)
-    axs[0].set_ylabel("Error", fontsize=16)
+        return print("Figure 5: no data, skipped")
+    fig, axs = plt.subplots(1, 3, figsize=(15, 5))
+    plot_stiff_quartic_slice(fig, axs[0])
+    for ax, observable in zip(axs[1:], ("V", "omega1r1sq")):
+        # where the band reaches below zero, it is cut off at the bottom of the log axis
+        plot_errors(ax, os.path.join(base, observable), guides=None, legend=(observable == "V"))
+        pvd2 = load(os.path.join(base, observable, "PVD2_MT2.csv"))
+        if pvd2 is not None and 0.05 in pvd2["stepsize"]:
+            # slope-2 guide, a factor 2 above PVD-2[MT2] at h = 0.05
+            h = np.array([0.00625, 0.05])
+            ax.plot(h, 2 * pvd2["mean"][pvd2["stepsize"] == 0.05] * (h / 0.05) ** 2,
+                    color="black", linestyle="--", alpha=0.5)
+        ax.set_ylabel("Error", fontsize=16)
+    for ax, t in zip(axs, "ABC"):
+        ax.set_title(f"({t})", fontsize=18)
     fig.tight_layout()
     save(fig, out, "figure5_stiff_quartic")
 

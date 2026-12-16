@@ -26,6 +26,7 @@ include("integrators.jl")
 include("paper_problems.jl")
 include("invariant_measure.jl")
 include("experiments.jl")
+include("stiff_quartic.jl")
 
 # integrators (paper names in the module docstring)
 export euler_maruyama1D, lmd_1D, leimkuhler_matthews1D, pvd2_1D, rk4_1D
@@ -36,6 +37,7 @@ export MT2_1D, W2Ito1_1D, MT2_2D, W2Ito1_2D, MT2_ND
 export q2Potential, q4Potential, softWell1D, softQuadrupleWell2D
 export Dconst1D, Dcosperturb1D, DexpSoftWell1D, DmoroCardin, Danisotropic
 export ring_V, ring_gradV, ring_D, ring_D_column, ring_div_DDT, ring_expected_square_norm, square_norm
+export STIFF_QUARTIC_OBSERVABLES, run_stiff_quartic, stiff_quartic_survival
 # calculus / reference values
 export differentiate1D, differentiate2D, symbolic_matrix_divergence2D
 export exact_bin_probabilities_1D, exact_expectation_2D, time_rescaling_factor_1D

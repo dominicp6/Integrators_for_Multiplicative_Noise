@@ -42,11 +42,12 @@ src/                         Julia package IntegratorsForMultiplicativeNoise
   potentials.jl, diffusion_tensors.jl, paper_problems.jl
   invariant_measure.jl       exact reference values (bin probabilities, observables)
   experiments.jl             experiment drivers shared by the scripts below
+  stiff_quartic.jl           problem, specialised integrators and drivers of Section 5.4
 experiments/                 one script per subsection of Section 5
   section_5_1_one_dimension.jl   -> Figure 2
   section_5_2_two_dimensions.jl  -> Figure 3
   section_5_3_ring_potential.jl  -> Figure 4
-  section_5_4_stiff_quartic.jl   -> Figure 5 (placeholder, to be added)
+  section_5_4_stiff_quartic.jl   -> Figure 5 (and the stability check)
 plotting/make_figures.py     draws Figures 2-5 from cached or fresh data
 data/paper/                  cached data behind the figures in the paper
 ```
@@ -89,7 +90,7 @@ There are two ways to replicate the figures:
 ### Option 1: from the cached data
 
 ```bash
-python plotting/make_figures.py                 # -> figures/paper/figure{2,3,4}_*.pdf/.png
+python plotting/make_figures.py                 # -> figures/paper/figure{2,3,4,5}_*.pdf/.png
 ```
 
 | Figure | Section | Cached data |
@@ -97,10 +98,11 @@ python plotting/make_figures.py                 # -> figures/paper/figure{2,3,4}
 | Figure 2 | 5.1 One dimension | `data/paper/fig2_1D/{quadratic,quartic,double_well}/` |
 | Figure 3 (C, D) | 5.2 Two dimensions | `data/paper/fig3_2D/{isotropic,anisotropic}/` |
 | Figure 4 | 5.3 Ring potential | `data/paper/fig4_ring/{d10,d100}/` |
-| Figure 5 | 5.4 Stiff quartic | not yet included |
+| Figure 5 (B, C) | 5.4 Stiff quartic | `data/paper/fig5_stiff_quartic/{V,omega1r1sq}/` |
 
-Panels (A, B) of Figure 3 (potential and diffusion field) are drawn analytically. Each CSV
-has columns `stepsize,mean,std[,max,min]` (error statistics over independent repeats/jobs).
+Panels (A, B) of Figure 3 and (A) of Figure 5 (potential and diffusion field) are drawn analytically.
+Each CSV has columns `stepsize,mean,std[,max,min]` (error statistics over independent repeats/jobs;
+for Figure 5, the error of the ensemble mean and its standard error).
 
 ### Option 2: from scratch
 
@@ -121,6 +123,7 @@ julia --project=. -t 4 experiments/section_5_1_one_dimension.jl --quick
 julia --project=. -t 4 experiments/section_5_2_two_dimensions.jl --quick --jobs 1-2
 julia --project=. experiments/section_5_2_two_dimensions.jl --quick --summarise
 julia --project=. -t 4 experiments/section_5_3_ring_potential.jl --quick
+julia --project=. -t 4 experiments/section_5_4_stiff_quartic.jl --quick
 python plotting/make_figures.py --source results_quick
 ```
 
@@ -166,9 +169,22 @@ stepsizes 10^range(−1.8, −0.8, length=10), MT2 noise integrator.
 
 #### Section 5.4 — Figure 5 (stiff quartic potential)
 
-Not yet included. `experiments/section_5_4_stiff_quartic.jl` is a placeholder that documents
-the expected inputs/outputs; `make_figures.py` plots Figure 5 automatically once data exist in
-`<data>/fig5_stiff_quartic/`.
+```bash
+julia --project=. -t 12 experiments/section_5_4_stiff_quartic.jl [--method EM,PVD2_MT2,PVD2_W2Ito1]
+julia --project=. -t 12 experiments/section_5_4_stiff_quartic.jl --stability   # constant-diffusion check
+```
+
+V = ½ Σⱼ (xⱼ² + ωⱼ² rⱼ²) + ½ (x₁x₂ + x₂x₃) with rⱼ = yⱼ − aⱼxⱼ², ω = (5, 15, 45), a = (0.6, 0.8, 1), in
+d = 6; Σ is the symmetric square root of the blockwise inverse Gauss–Newton matrix, and σ = √2.
+Stepsizes 0.2/2ᵏ, k = 0..5, with 10⁵ trajectories at the three largest and 2×10⁶ at the three
+smallest. Each trajectory starts from an exact draw of the invariant distribution and is observed
+once, at T = 30 (post-processed for PVD-2). The figure shows the errors of ⟨V⟩ (exact value 3) and
+⟨25 r₁²⟩ (exact value 1), with bands of one standard error; `raw/` has the signed means of all
+twelve recorded observables. The cached runs took about 1.5 CPU-hours in total.
+
+`--stability` counts how many of 128 Euler–Maruyama trajectories with constant diffusion Σ = I
+stay finite up to T = 30. In the cached result (`stability_constant_diffusion.csv`) none does at any
+stepsize of Figure 5, and h = 2.5×10⁻⁵ is the largest tested stepsize at which all do.
 
 ### Running on a cluster
 
@@ -184,7 +200,7 @@ julia --project=. -t $SLURM_CPUS_PER_TASK experiments/section_5_2_two_dimensions
       --diffusion anisotropic --method PVD2_MT2 --jobs $SLURM_ARRAY_TASK_ID
 ```
 
-For Sections 5.1 and 5.3 submit one job per `--potential`/`--dim` and `--method`.
+For Sections 5.1, 5.3 and 5.4 submit one job per `--potential`/`--dim` (5.1, 5.3) and `--method`.
 
 ## Contributing
 
@@ -228,7 +244,7 @@ $$
 Y_n = X_n + \frac{1}{2} \sqrt{h} \sigma \Sigma(X_n) \xi_n, \quad \text{with } Y_{-1} = X_0,
 $$
 
-where $\xi_n \sim \mathcal{N}(0, I_d)$ are independent standard Gaussian vectors, $F = -(\Sigma^\top \Sigma)\nabla V + \frac{2}{\sigma^2} \nabla \cdot (\Sigma^\top \Sigma)$ is the drift term, and $\Phi_h^\Sigma(X_n; \xi_n) = X_n + \hat{\Phi}_h^\Sigma(X_n; \xi_n)$ is any one-step integrator of weak order 2, applied to the pure-noise system:
+where $\xi_n \sim \mathcal{N}(0, I_d)$ are independent standard Gaussian vectors, $F = -(\Sigma\Sigma^\top)\nabla V + \frac{\sigma^2}{2} \nabla \cdot (\Sigma\Sigma^\top)$ is the drift term, and $\Phi_h^\Sigma(X_n; \xi_n) = X_n + \hat{\Phi}_h^\Sigma(X_n; \xi_n)$ is any one-step integrator of weak order 2, applied to the pure-noise system:
 
 $$
 dX = \sigma \Sigma(X) \, dW.
