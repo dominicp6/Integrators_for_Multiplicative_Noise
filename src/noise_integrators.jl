@@ -157,7 +157,7 @@ function MT2_ND(x0, sigma, dt, D, D_column, Rₖ)
     arg2 = x0 - sqrt_dt_half * sigma * D_x0 * χ
 
     # The last term involves the entire diffusion tensor D, not individual components
-    result += (sigma^2) * sqrt_dt / 2 * (D(arg1) + D(arg2)) * Rₖ
+    result += sigma * sqrt_dt / 2 * (D(arg1) + D(arg2)) * Rₖ
 
     return result
 end
